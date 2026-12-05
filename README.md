@@ -58,8 +58,8 @@
 
 ```bash
 # 1. Cloner le dépôt
-git clone https://github.com/alifrikha/REPO_NAME.git
-cd REPO_NAME
+git clone https://github.com/alifrikha/SmartRfid.git
+cd SmartRfid
 
 # 2. Créer et activer un environnement virtuel
 python -m venv .venv
