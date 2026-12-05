@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Intake Admin — Agent caméra / RFID</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+{% set LOG_TONES = {
+  'unclear_piece': 'warning', 'missing_info': 'info', 'product_added': 'success',
+  'ready': 'ready', 'product_deleted': 'danger', 'stock_incremented': 'success',
+  'duplicate_sku': 'warning', 'system_seed': 'info'
+} %}
+{% set LOG_LABELS = {
+  'unclear_piece': 'Pièce floue', 'missing_info': 'Informations requises',
+  'product_added': 'Produit ajouté', 'ready': 'Système prêt',
+  'product_deleted': 'Produit supprimé', 'stock_incremented': 'Stock mis à jour',
+  'duplicate_sku': 'Référence dupliquée', 'system_seed': 'Initialisation'
+} %}
+{% set STATUS_TONES = {'En stock': 'success', 'Stock faible': 'warning', 'En réappro': 'info', 'Test': 'ready'} %}
+
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <path d="M4 7a12 12 0 0 1 0 10M8 9a7 7 0 0 1 0 6M12 11a2.5 2.5 0 0 1 0 2M16 9a7 7 0 0 1 0 6M20 7a12 12 0 0 1 0 10" />
+        </svg>
+      </div>
+      <div>
+        <div class="brand-name">Smart Intake</div>
+        <div class="brand-sub">Admin &amp; AI Agent</div>
+      </div>
+    </div>
+
+    <div class="nav-label">Navigation</div>
+    <nav class="side-nav" aria-label="Navigation principale">
+      <button class="nav-btn is-active" type="button" data-tab="general" title="Partie générale">
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        </span>
+        <span>Partie générale</span>
+      </button>
+      <button class="nav-btn" type="button" data-tab="produits" title="Liste de produits">
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 7.5 8.5-4 8.5 4v9L12 20.5l-8.5-4z"/><path d="M3.5 7.5 12 12l8.5-4.5M12 12v8.5"/></svg>
+        </span>
+        <span>Liste de produits</span>
+        <span class="nav-count" id="navProductCount">{{ kpis.total_products }}</span>
+      </button>
+      <button class="nav-btn" type="button" data-tab="historique" title="Historique">
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3.5 4.5V9H8"/><path d="M12 7.5V12l3.2 2"/></svg>
+        </span>
+        <span>Historique</span>
+      </button>
+      <button class="nav-btn" type="button" data-tab="test" title="Test et simulation">
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6.2L5.4 17a2 2 0 0 0 1.7 3h9.8a2 2 0 0 0 1.7-3L14 9.2V3"/><path d="M7.5 15h9"/></svg>
+        </span>
+        <span>Test &amp; simulation</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-foot">
+      <div class="foot-dot"></div>
+      <div>
+        <div class="foot-title">SQLite connecté</div>
+        <div class="foot-sub">products.db · local</div>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div>
+        <div class="topbar-kicker">Espace administrateur</div>
+        <div class="topbar-title" id="currentSectionTitle">Partie générale</div>
+      </div>
+      <div class="topbar-right">
+        <span class="agent-pill"><span class="pulse-dot"></span> Agent actif</span>
+        <span class="version-pill">v1.0</span>
+      </div>
+    </header>
+
+    <main class="content">
+      <!-- Notification banner: 3 exact states + neutral ready state -->
+      <div id="notificationBanner" class="notification-banner tone-{{ state.tone }}" role="status" aria-live="polite">
+        <div class="notification-glyph" id="notificationGlyph" aria-hidden="true">
+          {% if state.tone == 'warning' %}!{% elif state.tone == 'info' %}i{% elif state.tone == 'success' %}✓{% else %}•{% endif %}
+        </div>
+        <div class="notification-copy">
+          <div class="notification-title" id="notificationTitle">{{ state.message }}</div>
+          <div class="notification-detail" id="notificationDetail">{{ state.detail }}</div>
+        </div>
+        <div class="notification-meta">
+          <span class="state-badge" id="stateBadge">{{ state.badge }}</span>
+          <span class="state-time" id="stateTime">{{ state.updated_at }}</span>
+        </div>
+      </div>
+
+      <!-- ===================== Partie générale ===================== -->
+      <section class="section" id="section-general" data-section="general">
+        <div class="section-head">
+          <div>
+            <h2>Partie générale</h2>
+            <p>Vue d'ensemble du flux de réception et de l'état de l'agent.</p>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <article class="kpi-card">
+            <div class="kpi-top"><span>Produits enregistrés</span><span class="kpi-icon kpi-icon-indigo">▦</span></div>
+            <div class="kpi-value" id="kpiProducts">{{ kpis.total_products }}</div>
+            <div class="kpi-foot">Références dans la base</div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-top"><span>Quantité totale en stock</span><span class="kpi-icon kpi-icon-teal">▤</span></div>
+            <div class="kpi-value" id="kpiQuantity">{{ kpis.total_quantity }}</div>
+            <div class="kpi-foot">Unités disponibles · {{ kpis.low_stock }} seuil(s) faible(s)</div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-top"><span>Ajouts récents</span><span class="kpi-icon kpi-icon-blue">＋</span></div>
+            <div class="kpi-value" id="kpiRecent">{{ kpis.recent_count }}</div>
+            <div class="kpi-foot">Sur les 7 derniers jours</div>
+          </article>
+          <article class="kpi-card kpi-card-state tone-{{ state.tone }}" id="kpiStateCard">
+            <div class="kpi-top"><span>État de l'agent</span><span class="kpi-icon kpi-icon-amber">◉</span></div>
+            <div class="kpi-value kpi-value-text" id="kpiStateText">{{ kpis.state_badge }}</div>
+            <div class="kpi-foot" id="kpiStateMessage">{{ kpis.state_message }}</div>
+          </article>
+        </div>
+
+        <div class="overview-grid">
+          <article class="panel">
+            <div class="panel-head">
+              <div><h3>Derniers produits</h3><p>Les 5 références les plus récemment ajoutées.</p></div>
+              <button class="link-btn" type="button" data-tab="produits">Voir tout →</button>
+            </div>
+            <div class="recent-list" id="recentList">
+              {% for product in recent_products %}
+              <div class="recent-row">
+                <div class="recent-thumb">{{ product.name[:2]|upper }}</div>
+                <div class="recent-info">
+                  <strong>{{ product.name }}</strong>
+                  <span>{{ product.sku_or_rfid }} · {{ product.category }}</span>
+                </div>
+                <div class="recent-qty">{{ product.quantity }} u.</div>
+              </div>
+              {% endfor %}
+            </div>
+          </article>
+
+          <article class="panel">
+            <div class="panel-head"><div><h3>Disponibilité du système</h3><p>Contrôles de base du pipeline d'acquisition.</p></div></div>
+            <div class="readiness">
+              <div class="ready-row"><span class="ready-check ok">✓</span><div><strong>Base de données</strong><span>SQLite initialisée et accessible</span></div></div>
+              <div class="ready-row"><span class="ready-check ok">✓</span><div><strong>Liste de produits</strong><span>{{ kpis.total_products }} références chargées</span></div></div>
+              <div class="ready-row"><span class="ready-check ok">✓</span><div><strong>Endpoint agent</strong><span>POST /api/agent-event opérationnel</span></div></div>
+              <div class="ready-row"><span class="ready-check live">◌</span><div><strong>Dernier événement</strong><span id="lastEventTime">{{ kpis.last_event_at }}</span></div></div>
+            </div>
+            <div class="readiness-note">L'état de la notification se met à jour automatiquement toutes les 4 secondes.</div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ===================== Liste de produits ===================== -->
+      <section class="section" id="section-produits" data-section="produits" hidden>
+        <div class="section-head">
+          <div><h2>Liste de produits</h2><p>Recherchez, ajoutez et gérez les références de l'inventaire.</p></div>
+        </div>
+
+        <article class="panel form-panel" id="addFormCard">
+          <div class="panel-head">
+            <div><h3>Ajouter un produit</h3><p>L'enregistrement déclenche la notification « Success : Produit ajouté ».</p></div>
+            <button class="link-btn" type="button" id="toggleFormBtn">Masquer</button>
+          </div>
+          <form id="productForm" class="product-form" novalidate>
+            <label class="field field-wide"><span>Nom du produit *</span><input name="name" id="fieldName" placeholder="Ex. Casque Bose QuietComfort 45" autocomplete="off" /></label>
+            <label class="field"><span>SKU / RFID *</span><input name="sku_or_rfid" id="fieldSku" placeholder="RFID-AUD-1011" autocomplete="off" /></label>
+            <label class="field"><span>Catégorie</span><input name="category" id="fieldCategory" placeholder="Audio, RFID / Scan…" autocomplete="off" /></label>
+            <label class="field"><span>Quantité</span><input name="quantity" id="fieldQuantity" type="number" min="0" value="1" /></label>
+            <label class="field"><span>Prix (€)</span><input name="price" id="fieldPrice" type="number" min="0" step="0.01" value="0.00" /></label>
+            <label class="field"><span>Statut</span><select name="status" id="fieldStatus"><option>En stock</option><option>Stock faible</option><option>En réappro</option></select></label>
+            <div class="form-actions">
+              <button class="btn btn-primary" type="submit">Enregistrer le produit</button>
+              <button class="btn btn-ghost" type="button" id="partialDataBtn">Simuler des données partielles</button>
+              <button class="btn btn-ghost" type="reset" id="resetFormBtn">Réinitialiser</button>
+            </div>
+          </form>
+        </article>
+
+        <article class="panel table-panel">
+          <div class="panel-head table-head">
+            <div><h3>Inventaire</h3><p id="productsCount">{{ kpis.total_products }} produit(s) affiché(s).</p></div>
+            <div class="search-wrap">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+              <input id="productSearch" type="search" placeholder="Rechercher un nom, SKU, catégorie…" autocomplete="off" />
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead><tr><th>Produit</th><th>Catégorie</th><th>Quantité</th><th>Prix</th><th>Statut</th><th class="col-actions">Actions</th></tr></thead>
+              <tbody id="productsTableBody">
+                {% for product in products %}
+                <tr>
+                  <td><div class="cell-main">{{ product.name }}</div><div class="cell-sub">{{ product.sku_or_rfid }}</div></td>
+                  <td>{{ product.category }}</td>
+                  <td><span class="qty-pill">{{ product.quantity }}</span></td>
+                  <td>{{ '%.2f'|format(product.price) }} €</td>
+                  <td><span class="tag tag-{{ STATUS_TONES.get(product.status, 'ready') }}">{{ product.status }}</span></td>
+                  <td class="col-actions">
+                    <button class="icon-btn" type="button" data-action="increment" data-id="{{ product.id }}" title="Ajouter 1 unité" aria-label="Ajouter 1 unité">+1</button>
+                    <button class="icon-btn icon-btn-danger" type="button" data-action="delete" data-id="{{ product.id }}" title="Supprimer" aria-label="Supprimer">✕</button>
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- ===================== Historique ===================== -->
+      <section class="section" id="section-historique" data-section="historique" hidden>
+        <div class="section-head">
+          <div><h2>Historique</h2><p>Chronologie des actions et des notifications de l'agent.</p></div>
+          <button class="btn btn-soft" type="button" id="refreshLogsBtn">↻ Actualiser</button>
+        </div>
+        <article class="panel">
+          <div class="panel-head"><div><h3>Journal des événements</h3><p>Les entrées les plus récentes apparaissent en premier.</p></div><span class="count-pill" id="logsCount">{{ logs|length }}</span></div>
+          <div class="timeline" id="historyTimeline">
+            {% for log in logs %}
+            <div class="log-item">
+              <div class="log-dot log-dot-{{ LOG_TONES.get(log.event_type, 'ready') }}"></div>
+              <div class="log-body">
+                <div class="log-top"><strong>{{ LOG_LABELS.get(log.event_type, log.event_type) }}</strong><time>{{ log.created_at }}</time></div>
+                <div class="log-message">{{ log.message }}</div>
+                {% if log.product_name %}<div class="log-product">Produit : {{ log.product_name }}</div>{% endif %}
+              </div>
+            </div>
+            {% endfor %}
+          </div>
+        </article>
+      </section>
+
+      <!-- ===================== Test ===================== -->
+      <section class="section" id="section-test" data-section="test" hidden>
+        <div class="section-head">
+          <div><h2>Test &amp; simulation</h2><p>Déclenchez les trois états de notification et vérifiez l'historique en direct.</p></div>
+        </div>
+
+        <div class="test-grid">
+          <article class="test-card test-warning">
+            <div class="test-card-top"><span class="test-number">Cas 1</span><span class="tag tag-warning">Alerte</span></div>
+            <h3>Veuillez repositionner la pièce : elle n'est pas claire</h3>
+            <p>Simule une lecture caméra / RFID ambiguë nécessitant un nouveau positionnement.</p>
+            <button class="btn btn-test" type="button" data-test-event="unclear_piece">Déclencher l'alerte</button>
+          </article>
+          <article class="test-card test-info">
+            <div class="test-card-top"><span class="test-number">Cas 2</span><span class="tag tag-info">Action requise</span></div>
+            <h3>Remplir les informations</h3>
+            <p>Simule des données partielles détectées : l'administrateur doit compléter le formulaire.</p>
+            <button class="btn btn-test" type="button" data-test-event="missing_info">Demander les informations</button>
+          </article>
+          <article class="test-card test-success">
+            <div class="test-card-top"><span class="test-number">Cas 3</span><span class="tag tag-success">Confirmation</span></div>
+            <h3>Success : Produit ajouté</h3>
+            <p>Ajoute un produit d'exemple en base et déclenche la notification de succès réelle.</p>
+            <button class="btn btn-test" type="button" data-test-event="product_added">Ajouter le produit test</button>
+          </article>
+        </div>
+
+        <div class="test-bottom">
+          <article class="panel">
+            <div class="panel-head"><div><h3>Contrôle rapide</h3><p>Ramenez l'agent à son état neutre entre deux scénarios.</p></div></div>
+            <div class="quick-actions">
+              <button class="btn btn-soft" type="button" data-test-event="ready">✓ Remettre à « Prêt »</button>
+              <button class="btn btn-soft" type="button" data-tab="historique">Voir l'historique</button>
+            </div>
+            <div class="api-preview">
+              <div class="api-preview-label">Dernière réponse API</div>
+              <pre id="apiResponse">Aucun appel effectué pour le moment.</pre>
+            </div>
+          </article>
+          <article class="panel api-panel">
+            <div class="panel-head"><div><h3>Endpoint externe</h3><p>Un script caméra / IA peut pousser un événement via :</p></div><span class="tag tag-ready">POST</span></div>
+            <div class="code-block">
+              <code id="curlExample">curl -X POST http://127.0.0.1:8000/api/agent-event -H "Content-Type: application/json" -d '{"event_type":"unclear_piece","product_name":"Pièce #42"}'</code>
+              <button class="copy-btn" type="button" id="copyCurl">Copier</button>
+            </div>
+            <p class="api-hint">Types acceptés : <strong>unclear_piece</strong>, <strong>missing_info</strong>, <strong>product_added</strong>, <strong>ready</strong> (et alias : reposition, partial, success…).</p>
+          </article>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div class="toast-root" id="toastRoot" aria-live="polite"></div>
+<script src="/static/app.js" defer></script>
+</body>
+</html>
